@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export TERM="${TERM:-xterm}"
+TMUX_ARGS=()
+[ -n "${CAIRN_RUN_ID:-}" ] && TMUX_ARGS=(-L "cairn-${CAIRN_RUN_ID}")
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  start)
+    name="$1"; shift
+    tmux "${TMUX_ARGS[@]}" kill-session -t "$name" 2>/dev/null || true
+    tmux "${TMUX_ARGS[@]}" new-session -d -s "$name" "$@"
+    sleep 0.3
+    tmux "${TMUX_ARGS[@]}" capture-pane -t "$name" -p -S -80 ;;
+  send)
+    name="$1"; shift
+    tmux "${TMUX_ARGS[@]}" send-keys -t "$name" "$*" C-m
+    sleep 0.4
+    tmux "${TMUX_ARGS[@]}" capture-pane -t "$name" -p -S -80 ;;
+  read)
+    name="$1"; lines="${2:-100}"
+    tmux "${TMUX_ARGS[@]}" capture-pane -t "$name" -p -S "-$lines" ;;
+  stop)
+    tmux "${TMUX_ARGS[@]}" kill-session -t "$1" 2>/dev/null || true ;;
+  list)
+    tmux "${TMUX_ARGS[@]}" list-sessions 2>/dev/null || echo "no active sessions" ;;
+  *)
+    echo "Usage: ctf-tmux {start <name> <cmd...>|send <name> <text>|read <name> [lines]|stop <name>|list}" ;;
+esac

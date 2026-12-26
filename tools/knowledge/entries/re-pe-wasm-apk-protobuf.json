@@ -1,0 +1,61 @@
+{
+  "id": "re-pe-wasm-apk-protobuf",
+  "title": "跨平台逆向组合拳（Windows PE/VM、WASM、Android APK、Protobuf 与 .NET）",
+  "vuln_pattern": "逆向题为 Windows PE（含自定义 VM/节区数据）、WebAssembly（.wasm）、Android APK（含 native lib*.so/OBB/WASM）、Protobuf 二进制报文或 .NET/C# 程序集",
+  "fingerprint": [
+    "pe",
+    "exe",
+    "pefile",
+    "lief",
+    "wasm",
+    "wasm2wat",
+    "wasm-decompile",
+    "apk",
+    "apktool",
+    "jadx",
+    "protobuf",
+    "protoc",
+    "dotnet",
+    "monodis"
+  ],
+  "exploit_steps": [
+    "Windows PE 先用 pefile/lief 检查节表、入口点、导入表与 VA/RVA 映射，定位自定义 VM 字节码容器；直接调用 ctf-decompile <pe> <entry0|0xaddr> 进行 rz-ghidra 无头反编译。",
+    "WebAssembly 模块优先用 wasm-decompile mod.wasm -o mod.dcmp 输出类 C 伪代码，必要时配合 wasm2wat 查看线性内存 data 段初始字节与导出表。",
+    "Android APK 采用 jadx（Java 层逻辑）+ apktool d app.apk -o out/（AndroidManifest、资源、smali 与 native lib*.so/assets/OBB）双管齐下，抽取内层 .so/.wasm 继续逆向。",
+    "未知结构 Protobuf 字节流先用 protoc --decode_raw < msg.bin 盲解字段编号与 wire type，再据此手写最小 .proto 或直接用 Python 按标签解码。",
+    ".NET/C# 程序集（PE 含 CLR 头）用 monodis --method prog.exe 或 monodis --il prog.exe 反汇编 IL 指令，快速定位校验函数与常量字符串。"
+  ],
+  "key_payloads": [
+    "ctf-decompile ./chall.exe entry0",
+    "wasm-decompile mod.wasm -o mod.dcmp && wasm2wat mod.wasm -o mod.wat",
+    "apktool d app.apk -o ./apk_out && jadx -d ./jadx_out app.apk",
+    "protoc --decode_raw < msg.bin",
+    "monodis prog.exe | head -n 80"
+  ],
+  "category": "re",
+  "cve": [],
+  "tags": [
+    "re",
+    "pe",
+    "wasm",
+    "apktool",
+    "protobuf",
+    "dotnet",
+    "2026"
+  ],
+  "source": "羊城杯 2026 VVMM / 长城杯 / 第十九届 CISCN 逆向实战总结",
+  "source_tier": "seed",
+  "preconditions": [
+    "题目目标为 PE/.exe/.dll、.wasm、.apk、.proto 二进制报文或 .NET CLR 程序集"
+  ],
+  "verify_oracle": "准确反编译核心校验逻辑、盲解出 Protobuf 字段或提取出 VM 字节码并通过验证脚本复现 Flag",
+  "pitfalls": [
+    "误用 jadx 处理资源加密或动态加载的 APK 而漏看 apktool 解出的 assets/lib*.so",
+    "对带 CLR 头的 .NET PE 仅看原生 x86 汇编而未用 monodis 查看 IL 代码",
+    "混淆 PE 中 VA/RVA 与文件偏移混用，建议用 pefile get_offset_from_rva 精确换算"
+  ],
+  "anti_fingerprint": [
+    "pure_web_ssti",
+    "pure_disk_evtx"
+  ]
+}

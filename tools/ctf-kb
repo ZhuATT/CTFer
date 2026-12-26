@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE))
+
+from knowledge.store import KnowledgeEntry, KnowledgeStore  # noqa: E402
+
+MAX_SEARCH_OUTPUT_CHARS = 3000
+
+
+def _render_entry(entry: KnowledgeEntry) -> str:
+    text = entry.render()
+    if entry.anti_fingerprint:
+        text += f"\n- 反指纹排除: {', '.join(entry.anti_fingerprint)}"
+    return text
+
+
+def cmd_search(store: KnowledgeStore, query: str, limit: int, category: str, min_score: int) -> int:
+    raw = store.recall(query, top_k=max(limit * 2, 10), min_score=min_score)
+    cat_filter = category.strip().lower()
+    hits = [
+        (entry, score)
+        for entry, score in raw
+        if not cat_filter or entry.category.strip().lower() == cat_filter
+    ][:limit]
+    if not hits:
+        print("NO_MATCH")
+        return 0
+
+    blocks: list[str] = []
+    total_len = 0
+    for entry, score in hits:
+        block = f"[score={score}] id={entry.id}\n{_render_entry(entry)}"
+        if blocks and total_len + len(block) + 2 > MAX_SEARCH_OUTPUT_CHARS:
+            break
+        blocks.append(block)
+        total_len += len(block) + 2
+
+    output = "\n\n".join(blocks)
+    if len(output) > MAX_SEARCH_OUTPUT_CHARS:
+        output = output[: MAX_SEARCH_OUTPUT_CHARS - 3].rstrip() + "..."
+    print(output)
+    return 0
+
+
+def cmd_show(store: KnowledgeStore, card_id: str) -> int:
+    for entry in store.entries:
+        if entry.id == card_id:
+            print(_render_entry(entry))
+            return 0
+    print(f"Card not found: {card_id}", file=sys.stderr)
+    return 1
+
+
+def cmd_cve(keyword: str) -> int:
+    cve_path = BASE / "knowledge" / "cve-quick.json"
+    if not cve_path.is_file():
+        print("NO_MATCH")
+        return 0
+    data = json.loads(cve_path.read_text(encoding="utf-8"))
+    entries = data.get("entries", []) if isinstance(data, dict) else []
+    kw = keyword.strip().lower()
+    matches: list[dict] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        haystack = json.dumps(item, ensure_ascii=False).lower()
+        if kw in haystack:
+            matches.append(item)
+            if len(matches) >= 10:
+                break
+    if not matches:
+        print("NO_MATCH")
+        return 0
+    for item in matches:
+        cve_id = item.get("cve", "-")
+        product = item.get("product", "-")
+        versions = item.get("versions", "-")
+        impact = item.get("impact", "-")
+        exploit = item.get("exploit", "-")
+        anti = ", ".join(item.get("anti_fingerprint") or [])
+        line = f"[{cve_id}] {product} ({versions}) | {impact} | {exploit}"
+        if anti:
+            line += f" | 排除: {anti}"
+        print(line)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="ctf-kb", description="Offline CTF knowledge card CLI")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_search = sub.add_parser("search", help="Search knowledge cards")
+    p_search.add_argument("query", nargs="+", help="Search query")
+    p_search.add_argument("-n", "--limit", type=int, default=5, help="Max results (default 5)")
+    p_search.add_argument("--category", default="", help="Filter by category")
+    p_search.add_argument("--min-score", type=int, default=1, help="Minimum score (default 1)")
+
+    p_show = sub.add_parser("show", help="Show a single knowledge card by id")
+    p_show.add_argument("card_id", help="Card ID")
+
+    p_cve = sub.add_parser("cve", help="Search quick CVE cheat sheet")
+    p_cve.add_argument("keyword", help="CVE or product keyword")
+
+    if len(sys.argv) > 1 and sys.argv[1] not in {"search", "show", "cve", "-h", "--help"}:
+        sys.argv.insert(1, "search")
+
+    args = parser.parse_args()
+    if args.cmd == "cve":
+        return cmd_cve(args.keyword)
+
+    store = KnowledgeStore(entries_dir=str(BASE / "knowledge" / "entries"))
+    if args.cmd == "search":
+        return cmd_search(store, " ".join(args.query), args.limit, args.category, args.min_score)
+    if args.cmd == "show":
+        return cmd_show(store, args.card_id)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,57 @@
+{
+  "id": "pcap-traffic-forensics",
+  "title": "PCAP 流量深度取证（HTTP/SMB 对象导出、TLS 解密、USB 键鼠与 dpkt 高速解析）",
+  "vuln_pattern": "题目提供大规模 PCAP/PCAPNG 流量包，涉及 HTTP/SMB 文件传输、TLS keylog 加密流量、USB HID 键鼠轨迹或自定义二进制/WebSocket 私有协议加密通信",
+  "fingerprint": [
+    "pcap",
+    "pcapng",
+    "tshark",
+    "export-objects",
+    "tls",
+    "keylog",
+    "usb",
+    "usbhid",
+    "dpkt",
+    "tcpflow",
+    "ngrep",
+    "websocket"
+  ],
+  "exploit_steps": [
+    "先用 tshark -r cap.pcap -q -z io,phs 快速查看协议分布；用 ngrep -I cap.pcap -qi 'flag|key|secret' 做明文正则快扫。",
+    "发现 HTTP/SMB/IMF 文件传输时直接用 tshark --export-objects http,./out（或 smb,./out）一键导出；需要按会话落盘重组 TCP 流时用 tcpflow -r cap.pcap -o ./flows。",
+    "若附带 TLS sslkeylog 文件，使用 tshark -r cap.pcap -o tls.keylog_file:key.log 解密应用层载荷。",
+    "遇 USB 流量用 tshark 提取 usb.capdata 或 usbhid.data 字段，按键盘 8 字节扫描码表或鼠标 4 字节相对位移还原输入/绘图轨迹。",
+    "遇万级大包、自定义二进制协议或 WebSocket 私有加密帧时，改用 dpkt 高速流式解析并提取 payload，结合配套逆向二进制还原会话密钥。"
+  ],
+  "key_payloads": [
+    "tshark -r cap.pcap --export-objects http,./out_http && tshark -r cap.pcap --export-objects smb,./out_smb",
+    "tshark -r cap.pcap -o tls.keylog_file:key.log -Y http -T fields -e http.file_data",
+    "tshark -r usb.pcap -T fields -e usbhid.data -e usb.capdata | awk 'NF' > hid.txt",
+    "python3 -c \"import dpkt; print(sum(1 for _ in dpkt.pcap.Reader(open('cap.pcap','rb'))))\""
+  ],
+  "category": "forensics",
+  "cve": [],
+  "tags": [
+    "pcap",
+    "tshark",
+    "dpkt",
+    "tcpflow",
+    "usb",
+    "tls",
+    "2026"
+  ],
+  "source": "CISCN 2026 / 强网杯 S10 流量取证实战总结",
+  "source_tier": "seed",
+  "preconditions": [
+    "题目提供 .pcap / .pcapng 抓包文件，可能附带密钥日志或客户端二进制"
+  ],
+  "verify_oracle": "成功还原明文协议报文、导出完整载荷文件或重绘出清晰 USB 轨迹并得到 Flag",
+  "pitfalls": [
+    "对十万级大包直接用 scapy rdpcap 全量读入内存导致 OOM 或超时，应改用 dpkt 流式读取或 tshark 过滤",
+    "新版 tshark USB 载荷字段为 usbhid.data 而非旧版 usb.capdata，建议同时提取两字段"
+  ],
+  "anti_fingerprint": [
+    "pure_disk_image",
+    "pure_rsa_math"
+  ]
+}

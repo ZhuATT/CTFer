@@ -1,0 +1,91 @@
+{
+  "providers": {
+    "primary-gpt-reason": {
+      "name": "primary-gpt-reason",
+      "baseUrl": "https://api.your-provider.example/v1",
+      "api": "openai-completions",
+      "apiKey": "YOUR_REASON_API_KEY",
+      "models": [
+        {
+          "id": "gpt-reason-model",
+          "name": "gpt-reason-model",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 800000,
+          "maxTokens": 50000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    "primary-gpt-worker": {
+      "name": "primary-gpt-worker",
+      "baseUrl": "https://api.your-provider.example/v1",
+      "api": "openai-completions",
+      "apiKey": "YOUR_WORKER_API_KEY",
+      "models": [
+        {
+          "id": "gpt-worker-model",
+          "name": "gpt-worker-model",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 800000,
+          "maxTokens": 50000,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    "fast-provider-a": {
+      "name": "fast-provider-a",
+      "baseUrl": "https://api.fast-provider.example/v1",
+      "api": "openai-completions",
+      "apiKey": "YOUR_FAST_API_KEY",
+      "models": [
+        {
+          "id": "deepseek-chat-model",
+          "name": "deepseek-chat-model",
+          "reasoning": true,
+          "input": ["text"],
+          "contextWindow": 800000,
+          "maxTokens": 50000,
+          "thinkingLevelMap": {
+            "low": "low",
+            "medium": "medium",
+            "high": "high"
+          }
+        }
+      ]
+    },
+    "glm-provider": {
+      "name": "glm-provider",
+      "baseUrl": "https://api.glm-provider.example/api/anthropic",
+      "api": "anthropic-messages",
+      "apiKey": "YOUR_GLM_API_KEY",
+      "models": [
+        {
+          "id": "glm-strong-model",
+          "name": "glm-strong-model",
+          "reasoning": true,
+          "input": ["text"],
+          "contextWindow": 800000,
+          "maxTokens": 50000
+        }
+      ]
+    }
+  }
+}

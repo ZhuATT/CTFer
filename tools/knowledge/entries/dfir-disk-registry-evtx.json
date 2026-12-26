@@ -1,0 +1,62 @@
+{
+  "id": "dfir-disk-registry-evtx",
+  "title": "磁盘镜像、注册表 Hive、EVTX 与多源日志取证（E01/VMDK/RAW）",
+  "vuln_pattern": "题目提供 E01/VMDK/RAW 磁盘镜像、Windows 注册表 Hive（SAM/SYSTEM/SOFTWARE/NTUSER.DAT）、.evtx 事件日志、浏览器 SQLite、残留 .git 或万级 Agent/MCP 日志，需跨源还原攻击轨迹与隐藏凭据",
+  "fingerprint": [
+    "e01",
+    "ewf",
+    "vmdk",
+    "mmls",
+    "fls",
+    "icat",
+    "registry",
+    "hive",
+    "evtx",
+    "foremost",
+    "sqlite",
+    "history",
+    "git",
+    "agent",
+    "mcp"
+  ],
+  "exploit_steps": [
+    "对 E01/VMDK/RAW 镜像先用 ewfinfo（E01）查看分片元数据，再用 mmls 定位目标分区起始扇区；将同卷 E01/E02 放同目录可自动续读。",
+    "用 fls -o <sector> -r image.E01 递归列目录并定位目标 inode，再用 icat -o <sector> image.E01 <inode> > out 提取文件（注意 -o 为扇区偏移而非字节偏移）。",
+    "对已删除或无文件系统的二进制碎片用 foremost -i dump.bin -o out/ 进行文件雕刻；加密 ZIP 优先用 fcrackzip -u -D -p <dict> 或 bkcrack 已知明文攻击。",
+    "离线提取 Windows 注册表 Hive 后用 python-registry（from Registry import Registry）读取 Run/UserAssist/SAM/网络配置键值；.evtx 用 python-evtx 筛选 EventID（如 4624/4625/4688/4104）。",
+    "检查浏览器 SQLite History/Cookies、.git/objects 松散对象（zlib 解压还原）以及 PDF 文本层（pypdf），多源按时间戳关联 Agent/MCP/系统日志。"
+  ],
+  "key_payloads": [
+    "mmls image.E01 && fls -o 2048 -r image.E01 | grep -iE 'flag|hive|evtx|history|\\.git'",
+    "icat -o 2048 image.E01 <inode> > extracted.bin",
+    "python3 -c \"from Registry import Registry; r=Registry.Registry('NTUSER.DAT'); print([k.name() for k in r.root().subkeys()])\"",
+    "python3 -c \"import Evtx.Evtx as evtx; e=evtx.Evtx('Security.evtx'); [print(rec.xml()[:200]) for i,rec in enumerate(e.records()) if i<5]\""
+  ],
+  "category": "dfir",
+  "cve": [],
+  "tags": [
+    "dfir",
+    "e01",
+    "sleuthkit",
+    "registry",
+    "evtx",
+    "foremost",
+    "sqlite",
+    "2026"
+  ],
+  "source": "CISCN 2026 / 羊城杯 / 长城杯 多源取证实战总结",
+  "source_tier": "seed",
+  "preconditions": [
+    "题目提供磁盘镜像、内存转储、Windows Hive/EVTX 日志或大容量归档文件"
+  ],
+  "verify_oracle": "提取出的文件通过 file/hash/sqlite3/解析器校验并还原出完整攻击链或 Flag",
+  "pitfalls": [
+    "fls/icat 的 -o 参数误填字节偏移而非 mmls 输出的扇区偏移",
+    "忽略分片镜像（E01/E02）必须放在同一目录才能自动连续读取",
+    "Ubuntu 22.04 apt 版 john 为基础版不含 zip2john，加密 ZIP 应优先用 fcrackzip 或 bkcrack"
+  ],
+  "anti_fingerprint": [
+    "pure_web_sqli",
+    "pure_pwn_stack"
+  ]
+}

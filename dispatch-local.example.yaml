@@ -1,0 +1,131 @@
+server: "http://127.0.0.1:8080"
+execution_mode: "local"
+workspace_root: "/home/<USER>/.local/share/cairn/workspaces"
+
+runtime:
+  interval: 3
+  max_workers: 3
+  max_running_projects: 3
+  max_project_workers: 3
+  healthcheck_timeout: 45
+  prompt_group: "ctf-web"
+  default_max_sessions_per_project: 40
+  default_max_input_tokens_per_project: 0
+
+  # C1: 并发 explore 全部落盘后再统一唤起 reason（有新人工 Hint 时仍立即插队唤醒）
+  wait_running_explores_before_reason: true
+  # C4: 设为 2 可在连续 2 轮 explore 失败/超时后自动升舱至 tier: strong worker
+  auto_escalate_after_explores: 0
+  # 隔离根目录：将兄弟题目物理隐身，避免 Agent 误读其他题目
+  isolate_roots: ["/home/<USER>/ctfwork", "/home/<USER>/.local/share/cairn/workspaces"]
+
+tasks:
+  bootstrap: { timeout: 500, conclude_timeout: 600 }
+  reason:    { timeout: 320, conclude_timeout: 300, max_intents: 2 }
+  explore:   { timeout: 900, conclude_timeout: 600 }
+
+common_env:
+  # 请将 /home/<USER>/a/Cairn 替换为你实际的仓库克隆路径
+  PI_EXTENSION: "/home/<USER>/a/Cairn/pi-ext/ctf-guard.ts,/home/<USER>/a/Cairn/pi-ext/cairn-steer.ts,/home/<USER>/a/Cairn/pi-ext/cairn-graph.ts"
+  # 若未安装 pi-web-access，留空 "" 即可
+  PI_WEB_ACCESS_EXT: "/home/<USER>/.pi/agent/npm/node_modules/pi-web-access/dist"
+  PI_SESSION_DIR: ".cairn-pi-sessions"
+  PI_CONTEXT_WINDOW: "800000"
+  PI_COMPACTION_ENABLED: "true"
+  PI_COMPACTION_RESERVE_TOKENS: "25000"
+  PI_COMPACTION_KEEP_RECENT: "20000"
+  CAIRN_FLAG_GUARD: "strict"
+  # llm_only: 仅 LLM API 走代理，靶机/CTF 目标流量不走代理；inherit: 全部继承代理
+  CTF_PROXY_SCOPE: "llm_only"
+  CAIRN_EXPLORE_SOFT_STEPS: "50"
+  CAIRN_REASON_MAX_READS: "8"
+  # 启用 bubblewrap (bwrap) 沙箱隔离；若系统未安装 bwrap 可设为 "0"
+  CAIRN_SANDBOX_BWRAP: "1"
+
+workers:
+  # 1. 主规划脑（Reason）：聚焦图谱规划与复核，默认关闭联网与 bash，只保留只读检索工具
+  - name: "pi-reason-strong"
+    type: "pi"
+    provider_group: "primary-gpt"
+    task_types: [reason]
+    max_running: 2
+    priority: 0
+    enabled: true
+    env:
+      PI_PROVIDER: "primary-gpt-reason"
+      PI_MODEL: "gpt-reason-model"
+      PI_THINKING: "medium"
+      PI_WEB_ACCESS_EXT: ""
+      PI_TOOLS: "read,grep,find,ls"
+
+  # 2. 主执行脑（Explore / Bootstrap）：与主规划脑同 baseUrl、不同 AK，通过 provider_group 在 UI 归组
+  - name: "gpt-worker1"
+    type: "pi"
+    provider_group: "primary-gpt"
+    task_types: [bootstrap, explore]
+    max_running: 1
+    priority: 0
+    enabled: true
+    env:
+      PI_PROVIDER: "primary-gpt-worker"
+      PI_MODEL: "gpt-worker-model"
+      PI_THINKING: "medium"
+      PI_MAX_TOKENS: "50000"
+
+  # 3. 高性价比执行脑 A（普通 explore / bootstrap）
+  - name: "pi-exec-fast"
+    type: "pi"
+    provider_group: "fast-provider-a"
+    task_types: [bootstrap, explore]
+    max_running: 1
+    priority: 1
+    enabled: true
+    env:
+      PI_PROVIDER: "fast-provider-a"
+      PI_MODEL: "deepseek-chat-model"
+      PI_THINKING: "medium"
+      PI_MAX_TOKENS: "50000"
+
+  # 4. 强执行脑（tier: strong）：平时不抢普通 explore，仅项目升级 / [STRONG] 时接手硬骨头
+  - name: "pi-exec-strong"
+    type: "pi"
+    tier: "strong"
+    provider_group: "glm-provider"
+    task_types: [explore]
+    max_running: 1
+    priority: 0
+    enabled: true
+    env:
+      PI_PROVIDER: "glm-provider"
+      PI_MODEL: "glm-strong-model"
+      PI_THINKING: "medium"
+      PI_MAX_TOKENS: "50000"
+
+  # 5. 备用全能 Worker（同 provider_group 会在 UI 归组，并在调度器中共享冷却与负载均衡）
+  - name: "pi-backup-1"
+    type: "pi"
+    provider_group: "backup-pool"
+    task_types: [bootstrap, reason, explore]
+    max_running: 2
+    priority: 1
+    enabled: true
+    env:
+      PI_PROVIDER: "backup-key-1"
+      PI_MODEL: "deepseek-chat-model"
+      PI_THINKING: "low"
+      PI_MAX_TOKENS: "50000"
+
+  # 6. 暂时不可用 / 热备通道示例（默认 disabled，恢复后可在 Web UI 一键点 ON）
+  - name: "pi-reason-backup"
+    type: "pi"
+    provider_group: "standby-gpt"
+    task_types: [reason]
+    max_running: 2
+    priority: 0
+    enabled: false
+    env:
+      PI_PROVIDER: "standby-gpt-reason"
+      PI_MODEL: "gpt-reason-model"
+      PI_THINKING: "medium"
+      PI_WEB_ACCESS_EXT: ""
+      PI_TOOLS: "read,grep,find,ls"

@@ -1,0 +1,25 @@
+# Local configs & secrets
+/dispatch-local.yaml
+/dispatch-local.yaml.bak-*
+.env
+*.env
+
+# Runtime outputs & databases
+/.cairn-outputs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python / Node / Test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+cairn/.venv/
+cairn/.pytest_cache/
+/pi-ext/node_modules/
+
+# Local agent / IDE artifacts
+/.claude/
+/.codex/
+.DS_Store

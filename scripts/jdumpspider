@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# jdumpspider - fixed-build JDumpSpider thin wrapper (ENV-3, C8 chapter 8.5)
+# Jar: ~/tools/JDumpSpider/dev-20250409T071858/JDumpSpider-1.1-SNAPSHOT-full.jar
+# Runtime: Java 8 absolute path (system default java stays JDK 11)
+# Heap cap default 512 MiB; override with JDSPIDER_XMX (e.g. JDSPIDER_XMX=2g jdumpspider big.hprof)
+set -u
+JAR="$HOME/tools/JDumpSpider/dev-20250409T071858/JDumpSpider-1.1-SNAPSHOT-full.jar"
+JAVA8=/usr/lib/jvm/java-8-openjdk-amd64/bin/java
+if [ ! -f "$JAR" ]; then
+  echo "jdumpspider: missing jar $JAR" >&2
+  exit 127
+fi
+if [ ! -x "$JAVA8" ]; then
+  echo "jdumpspider: missing java8 at $JAVA8" >&2
+  exit 127
+fi
+exec "$JAVA8" -Xmx"${JDSPIDER_XMX:-512m}" -jar "$JAR" "$@"

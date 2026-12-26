@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+set -u
+if [ -z "${_SEC_ENV_SOURCED:-}" ] && [ -f "$HOME/.config/sec-env.sh" ]; then
+  export _SEC_ENV_SOURCED=1
+  # shellcheck disable=SC1091
+  source "$HOME/.config/sec-env.sh"
+fi
+
+BRIEF=0
+if [ "${1:-}" = "--brief" ]; then
+  BRIEF=1
+fi
+
+PY_OK=$(python3 -c '
+import importlib.util
+mods = ["requests","httpx","websockets","lxml","bs4","Crypto","cryptography","jwt",
+        "gmpy2","sympy","pwn","capstone","unicorn","z3","elftools","pefile","lief",
+        "scapy","dpkt","rapidocr_onnxruntime","torch","sklearn","xgboost","lightgbm",
+        "onnx","fickling","scipy","pandas","matplotlib","pypdf","Registry","Evtx",
+        "plyfile","soundfile"]
+ok = [m for m in mods if importlib.util.find_spec(m) is not None]
+miss = [m for m in mods if importlib.util.find_spec(m) is None]
+print(",".join(ok) + "|" + (",".join(miss) if miss else "NONE"))
+')
+PY_AVAIL="${PY_OK%%|*}"
+PY_MISS="${PY_OK#*|}"
+
+TOOLS_ALL=(
+  nmap sqlmap ffuf nuclei katana socat tcpdump tshark tmux
+  gdb gdb-multiarch gdb-batch patchelf ltrace strace objdump readelf binwalk exiftool ffmpeg ffprobe qemu-x86_64
+  checksec ropper pwninit run-glibc239
+  ruby gem one_gadget seccomp-tools zsteg
+  steghide pngcheck zbarimg sqlite3 upx
+  rizin rz-batch jadx java8 javac8 bkcrack pyinstxtractor pycdc vol3
+  mmls fls icat ewfinfo foremost tcpflow ngrep unrar apktool protoc wasm2wat wasm-decompile fcrackzip john monodis fickling
+  gdbserver ctf-decompile jdumpspider
+  php phpggc sage
+  ctf-tmux ctf-help jwt_tool cfr ysoserial ctf-kb js-intel uv docker
+)
+CLI_OK=()
+CLI_MISS=()
+WIN_LEAKS=()
+for t in "${TOOLS_ALL[@]}"; do
+  p=$(command -v "$t" 2>/dev/null || true)
+  if [ -n "$p" ]; then
+    CLI_OK+=("$t")
+    case "$t" in
+      ruby|gem|one_gadget|seccomp-tools|zsteg)
+        case "$p" in
+          /mnt/*) WIN_LEAKS+=("$t=$p") ;;
+        esac
+        ;;
+    esac
+  else
+    CLI_MISS+=("$t")
+  fi
+done
+
+if [ "$BRIEF" -eq 1 ]; then
+  PY_BRIEF=$(python3 -c '
+import sys
+avail = set(sys.argv[1].split(","))
+want = ["Crypto","cryptography","gmpy2","sympy","pwn","capstone","unicorn","z3",
+        "elftools","pefile","lief","scapy","dpkt","torch","sklearn","xgboost",
+        "lightgbm","onnx","fickling","scipy","pandas","pypdf","Registry","Evtx"]
+print(",".join([m for m in want if m in avail]))
+' "$PY_AVAIL")
+  CLI_BRIEF_ITEMS=()
+  has_all() {
+    for x in "$@"; do command -v "$x" >/dev/null 2>&1 || return 1; done
+    return 0
+  }
+  for t in nmap sqlmap ffuf nuclei katana tshark gdb-multiarch gdb-batch gdbserver patchelf \
+           binwalk exiftool checksec ropper pwninit run-glibc239 one_gadget seccomp-tools \
+           zsteg steghide upx rz-batch ctf-decompile jadx \
+           jdumpspider bkcrack pyinstxtractor pycdc vol3 ewfinfo foremost tcpflow ngrep \
+           apktool protoc wasm-decompile monodis fcrackzip john phpggc sage \
+           ctf-tmux jwt_tool cfr ysoserial js-intel; do
+    command -v "$t" >/dev/null 2>&1 && CLI_BRIEF_ITEMS+=("$t")
+  done
+  command -v qemu-x86_64 >/dev/null 2>&1 && CLI_BRIEF_ITEMS+=("qemu-*")
+  has_all mmls fls icat && CLI_BRIEF_ITEMS+=("tsk(mmls,fls,icat)")
+  echo "[WSL2 CTF Runtime Manifest]"
+  echo "py3: $(command -v python3) ($(python3 -V 2>&1 | awk '{print $2}'))"
+  echo "py-libs: ${PY_BRIEF}"
+  echo "cli: $(IFS=,; echo "${CLI_BRIEF_ITEMS[*]}")"
+  [ "${#CLI_MISS[@]}" -gt 0 ] && echo "cli-miss: $(IFS=,; echo "${CLI_MISS[*]}")"
+  [ -n "${CTF_WORDLISTS:-}" ] && [ -d "${CTF_WORDLISTS:-}" ] && echo "wordlists: ${CTF_WORDLISTS}"
+  echo "recipes: ctf-help <tool|pcap|re|pwn|stego|dfir|ai> | kb: ctf-kb search <q>"
+  exit 0
+fi
+
+echo "=== [1/4] Python CTF Venv ==="
+echo "python3 -> $(command -v python3) ($(python3 --version 2>&1))"
+echo "  OK  : ${PY_AVAIL//,/, }"
+echo "  MISS: ${PY_MISS//,/, }"
+
+echo -e "\n=== [2/4] Core CLI Toolkit ==="
+miss_cnt=${#CLI_MISS[@]}
+for t in "${TOOLS_ALL[@]}"; do
+  p=$(command -v "$t" 2>/dev/null || true)
+  if [ -n "$p" ]; then
+    printf "  [OK]   %-15s %s\n" "$t" "$p"
+  else
+    printf "  [MISS] %-15s\n" "$t"
+  fi
+done
+
+if [ "${#WIN_LEAKS[@]}" -gt 0 ]; then
+  echo -e "\n[WARN] Windows /mnt/ Ruby path detected: ${WIN_LEAKS[*]}"
+fi
+
+echo -e "\n=== [3/4] Runtime Sandboxes ==="
+[ -f "$HOME/.local/share/glibc-2.39/ld-linux-x86-64.so.2" ] \
+  && echo "  [OK]   glibc-2.39 ($(du -sh "$HOME/.local/share/glibc-2.39" | cut -f1))" \
+  || echo "  [MISS] glibc-2.39"
+[ -f "$HOME/.local/share/gef/gef.py" ] && echo "  [OK]   gdb-gef" || echo "  [MISS] gdb-gef"
+
+echo -e "\n=== [4/4] Assets & Wordlists ==="
+for d in "${CTF_WORDLISTS:-}" "${CTF_KB:-}" "$HOME/nuclei-templates" "${CTF_TOOLS:-}"; do
+  [ -n "$d" ] && [ -d "$d" ] && echo "  [OK]   $d" || echo "  [MISS] ${d:-unset}"
+done
+echo -e "\nSummary: missing_cli=$miss_cnt win_ruby_leaks=${#WIN_LEAKS[@]}"
+[ "${#WIN_LEAKS[@]}" -gt 0 ] && exit 1
+exit 0

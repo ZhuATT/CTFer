@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# ctf-decompile - headless native binary decompiler entry (C8 ch8.4; rework 8.12-R1)
+# Binds the verified rizin 0.7.3 + rz-ghidra v0.7.0 prefix.
+# Usage: ctf-decompile <ELF/PE path> <function name or 0x address>
+#   stdout: pseudocode only (no color); stderr: diagnostics
+# Single deadline (CTF_DECOMP_TIMEOUT, default 60s) covers plugin probe,
+# candidate resolution and decompilation; each stage uses remaining budget only.
+# Exit codes:
+#   0 success | 2 usage/invalid budget | 3 file invalid | 4 locator invalid
+#   5 plugin missing | 6 function not located / no pseudocode
+#   7 backend error (non-timeout backend failure) | 124 timeout
+#   130 INT / 143 TERM (cancelled; process tree forwarded + reaped)
+set -u
+
+RZ_PREFIX="${CTF_RZ_GHIDRA_PREFIX:-$HOME/.local/opt/rizin-ghidra/current}"
+RZ="$RZ_PREFIX/bin/rizin"
+MAX_SECS="${CTF_DECOMP_TIMEOUT:-60}"
+KILL_GRACE="${CTF_DECOMP_KILL_GRACE:-5}"
+
+err() { echo "ctf-decompile: $*" >&2; }
+
+OUT_F=$(mktemp /tmp/ctf-decomp-out.XXXXXX) || exit 1
+ERR_F=$(mktemp /tmp/ctf-decomp-err.XXXXXX) || exit 1
+AFI_F=$(mktemp /tmp/ctf-decomp-afi.XXXXXX) || exit 1
+CHILD_PID=""
+
+cleanup() {
+  local rc=$?
+  if [ -n "$CHILD_PID" ]; then
+    kill -TERM -- "-$CHILD_PID" 2>/dev/null
+    sleep 0.2
+    kill -KILL -- "-$CHILD_PID" 2>/dev/null
+    wait "$CHILD_PID" 2>/dev/null
+    CHILD_PID=""
+  fi
+  rm -f "$OUT_F" "$ERR_F" "$AFI_F"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] || [ $# -ne 2 ]; then
+  cat >&2 <<'EOF'
+Usage: ctf-decompile <ELF/PE path> <function name or 0x address>
+Example:
+  ctf-decompile ./chall check_win
+  ctf-decompile ./chall 0x40123b
+Env: CTF_DECOMP_TIMEOUT=<secs> (default 60; single whole-call deadline)
+     CTF_DECOMP_KILL_GRACE=<secs> (default 5; KILL escalation after TERM)
+     Both: decimal 1..86400, no leading zero (08/010 are rejected, not octal)
+     CTF_RZ_GHIDRA_PREFIX=<dir> (default ~/.local/opt/rizin-ghidra/current)
+EOF
+  exit 2
+fi
+
+# r5: positive decimal integer, no leading zero (rejects 0, 00, 08, 09, 010 — bash
+# would either parse them as octal or raise 'value too great for base'),
+# bounded so DEADLINE arithmetic cannot overflow. KILL_GRACE must be >=1:
+# `timeout -k 0` never escalates to KILL, breaking the TERM->KILL promise.
+MAX_BUDGET=86400
+valid_budget() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$1" -le "$MAX_BUDGET" ]; }
+
+if ! valid_budget "$MAX_SECS"; then
+  err "invalid CTF_DECOMP_TIMEOUT '$MAX_SECS' (decimal seconds 1..$MAX_BUDGET, no leading zero)"; exit 2
+fi
+if ! valid_budget "$KILL_GRACE"; then
+  err "invalid CTF_DECOMP_KILL_GRACE '$KILL_GRACE' (decimal seconds 1..$MAX_BUDGET, no leading zero)"; exit 2
+fi
+
+DEADLINE=$(( $(date +%s) + MAX_SECS ))
+remaining() { echo $(( DEADLINE - $(date +%s) )); }
+
+# run_backend CAP ARGS...: backend in its own session (killable as a group);
+# TERM at CAP, KILL after KILL_GRACE; result code in RC_BACKEND
+run_backend() {
+  local cap="$1"; shift
+  : > "$OUT_F"; : > "$ERR_F"
+  RC_BACKEND=0
+  setsid timeout -k "$KILL_GRACE" "$cap" "$@" >"$OUT_F" 2>"$ERR_F" &
+  CHILD_PID=$!
+  wait "$CHILD_PID"
+  RC_BACKEND=$?
+  CHILD_PID=""
+}
+
+FILE_ARG="$1"
+LOC_ARG="$2"
+
+if [ ! -x "$RZ" ]; then
+  err "backend binary missing at $RZ (install incomplete or bad CTF_RZ_GHIDRA_PREFIX)"
+  exit 5
+fi
+
+if [ ! -f "$FILE_ARG" ] || [ ! -r "$FILE_ARG" ]; then
+  err "file not found or not readable: $FILE_ARG"; exit 3
+fi
+magic=$(head -c 4 -- "$FILE_ARG" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+magic2="${magic:0:4}"
+if [ "$magic" != "7f454c46" ] && [ "$magic2" != "4d5a" ]; then
+  err "not an ELF or PE binary (magic=$magic): $FILE_ARG"; exit 3
+fi
+
+is_addr=0
+if [[ "$LOC_ARG" =~ ^0x[0-9a-fA-F]+$ ]]; then
+  is_addr=1
+elif ! printf '%s' "$LOC_ARG" | grep -Eq '^[A-Za-z0-9_$@:.][A-Za-z0-9_$@:.?-]*$'; then
+  err "invalid locator (use function name or 0x-address): $LOC_ARG"; exit 4
+elif [[ "$LOC_ARG" == -* ]]; then
+  err "locator may not start with '-'"; exit 4
+fi
+
+# --- stage 1: plugin probe (capped at 15s or remaining budget) ---
+rem=$(remaining)
+[ "$rem" -le 1 ] && { err "timeout: no budget left before plugin probe"; exit 124; }
+[ "$rem" -gt 15 ] && rem=15
+run_backend "$rem" "$RZ" -qq -N -e scr.color=0 -c 'Lc' /bin/true
+case "$RC_BACKEND" in
+  124|137) err "timeout: plugin probe exceeded budget"; exit 124 ;;
+  0) grep -qi 'ghidra' "$OUT_F" || { err "rz-ghidra decompiler plugin not loaded by $RZ (install incomplete)"; exit 5; } ;;
+  *) err "backend error during plugin probe (rc=$RC_BACKEND)"; cat "$ERR_F" >&2; exit 7 ;;
+esac
+
+# resolve_flag NAME -> sets global RES_ADDR (empty = no exact match)
+# returns 0 found / 1 no-match / 124 timeout / 7 backend error
+resolve_flag() {
+  local name="$1" rem line rc
+  RES_ADDR=""
+  rem=$(remaining)
+  [ "$rem" -le 1 ] && { err "timeout: no budget left before resolving $name"; return 124; }
+  run_backend "$rem" "$RZ" -q -N -e scr.color=0 -e scr.utf8=0 -c "aaa" -c "afl~$name" -- "$FILE_ARG"
+  rc=$RC_BACKEND
+  case "$rc" in
+    124|137) err "timeout: candidate resolution ($name) exceeded budget"; return 124 ;;
+    0) line=$(awk -v n="$name" '$NF == n {print $1; exit}' "$OUT_F")
+       if [ -n "$line" ]; then RES_ADDR="$line"; return 0; fi
+       return 1 ;;
+    *) err "backend error during function listing (rc=$rc)"; cat "$ERR_F" >&2; return 7 ;;
+  esac
+}
+
+# decompile_at ADDR WANTFLAG -> leaves validated pseudocode in $OUT_F
+# returns 0 ok / 6 not located or mismatch / 7 backend / 124 timeout
+decompile_at() {
+  local addr="$1" want="$2" rem got rc
+  rem=$(remaining)
+  [ "$rem" -le 1 ] && { err "timeout: no budget left before decompilation"; return 124; }
+  : > "$AFI_F"
+  run_backend "$rem" "$RZ" -q -N -e scr.color=0 -e scr.utf8=0 \
+    -c "aaa" -c "s $addr" -c "afi > $AFI_F" -c "pdg" -- "$FILE_ARG"
+  rc=$RC_BACKEND
+  case "$rc" in
+    124|137) err "timeout: decompilation exceeded budget"; return 124 ;;
+    0) : ;;
+    *) err "backend error during analysis/decompile (rc=$rc)"; cat "$ERR_F" >&2; return 7 ;;
+  esac
+  if ! grep -q '^offset:' "$AFI_F" 2>/dev/null; then
+    err "no analyzed function at $addr"; return 6
+  fi
+  if [ -n "$want" ]; then
+    got=$(awk '/^name:/{print $2; exit}' "$AFI_F")
+    if [ "$got" != "$want" ]; then
+      err "function mismatch: wanted $want, found $got"; return 6
+    fi
+  fi
+  if ! grep -q '{' "$OUT_F" || ! grep -q '}' "$OUT_F" \
+     || head -3 "$OUT_F" | grep -qiE 'cannot find|unknown command|not a function'; then
+    err "pdg produced no pseudocode body"; return 6
+  fi
+  return 0
+}
+
+final_rc=6
+if [ "$is_addr" -eq 1 ]; then
+  decompile_at "$LOC_ARG" ""; final_rc=$?
+  [ "$final_rc" -eq 0 ] && { cat "$OUT_F"; err "ok: address $LOC_ARG"; }
+else
+  base=${LOC_ARG#sym.}
+  resolved="" ; flag=""
+  if [[ "$base" == fcn.* ]]; then
+    cands=("$base" "sym.$base")
+  else
+    cands=("sym.$base" "sym._$base" "sym.imp.$base" "$base")
+  fi
+  for cand in "${cands[@]}"; do
+    resolve_flag "$cand"; rc=$?
+    [ "$rc" -eq 124 ] && exit 124
+    [ "$rc" -eq 7 ] && exit 7
+    if [ "$rc" -eq 0 ] && [ -n "$RES_ADDR" ]; then resolved="$RES_ADDR"; flag="$cand"; break; fi
+  done
+  if [ -z "$resolved" ]; then
+    err "function not found after analysis: $LOC_ARG (no exact flag match)"; exit 6
+  fi
+  decompile_at "$resolved" "$flag"; final_rc=$?
+  [ "$final_rc" -eq 0 ] && { cat "$OUT_F"; err "ok: $flag @ $resolved"; }
+fi
+exit "$final_rc"

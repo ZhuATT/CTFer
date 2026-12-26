@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Non-interactive CTF tool & category quick recipes (<=8 lines each)
+set -u
+TOPIC="${1:-}"
+
+case "$TOPIC" in
+  rizin|rz-batch)
+    cat <<'EOF'
+[rizin / rz-batch] Non-interactive static binary analysis (ELF/PE)
+  rz-batch ./bin 'aaa; ie; afl'        # entry points + function list
+  rz-batch ./bin 'iz~flag'             # strings matching 'flag'
+  rz-batch ./bin 'aaa; s main; pdf'    # disassemble main
+  ctf-decompile ./bin main             # rz-ghidra pseudocode (headless, ELF/PE)
+EOF
+    ;;
+  gdbserver)
+    cat <<'EOF'
+[gdbserver] Headless/stdio remote debugging (required by pwntools gdb.debug)
+  gdbserver --once - ./chall                   # stdio mode
+  gdbserver 127.0.0.1:1234 ./chall             # TCP listen, attach with gdb-multiarch
+  gdb-multiarch -batch -ex 'target remote :1234' -ex 'c' ./chall
+EOF
+    ;;
+  ctf-decompile)
+    cat <<'EOF'
+[ctf-decompile] Headless rz-ghidra pseudocode (ELF & Windows PE)
+  ctf-decompile ./chall main                   # function name (sym.*/sym._*/fcn.*/raw)
+  ctf-decompile ./chall.exe entry0             # Windows PE entry point
+  ctf-decompile ./chall 0x40123b               # explicit 0x address
+  CTF_DECOMP_TIMEOUT=90 ctf-decompile ./chall check
+EOF
+    ;;
+  jdumpspider)
+    cat <<'EOF'
+[jdumpspider] Java 8 bytecode/class analyzer (uses JDK 8 absolute path)
+  jdumpspider -h                               # list flags
+  jdumpspider -f target.jar                    # inspect jar/class
+EOF
+    ;;
+  java8)
+    cat <<'EOF'
+[java8 / javac8] OpenJDK 8 side-by-side (system default stays JDK 11)
+  java8 -version && javac8 -version
+  java8 -jar old-gadget.jar                    # run JDK 8-only tooling
+EOF
+    ;;
+  jadx)
+    cat <<'EOF'
+[jadx] Headless APK/DEX/JAR decompiler
+  jadx -d ./out_jadx target.apk        # decompile APK Java/DEX to ./out_jadx
+  jadx --no-res -d ./out_src target.dex
+EOF
+    ;;
+  apktool)
+    cat <<'EOF'
+[apktool] Android APK resource/Manifest/smali unpacker (complements jadx)
+  apktool d app.apk -o ./apk_out       # unpack Manifest, res, smali, assets, lib*.so
+  apktool d -r app.apk -o ./apk_code   # skip resources for faster smali dump
+EOF
+    ;;
+  wasm|wasm-decompile|wasm2wat)
+    cat <<'EOF'
+[wasm-decompile / wasm2wat] WebAssembly static analysis
+  wasm-decompile mod.wasm -o mod.dcmp  # C-like pseudocode
+  wasm2wat mod.wasm -o mod.wat         # inspect data segments & exports
+EOF
+    ;;
+  protoc)
+    cat <<'EOF'
+[protoc] Protobuf raw wire decoder & schema compiler
+  protoc --decode_raw < msg.bin        # blind-decode unknown protobuf payload
+  protoc --python_out=. schema.proto   # generate Python stubs
+EOF
+    ;;
+  monodis)
+    cat <<'EOF'
+[monodis] Lightweight .NET / C# CLR IL disassembler
+  monodis --method prog.exe            # list managed methods
+  monodis prog.exe | head -n 80        # dump IL instructions
+EOF
+    ;;
+  pyinstxtractor)
+    cat <<'EOF'
+[pyinstxtractor] PyInstaller binary extractor
+  pyinstxtractor ./chall               # extracts to ./chall_extracted/
+EOF
+    ;;
+  pycdc)
+    cat <<'EOF'
+[pycdc] Python bytecode (.pyc) decompiler
+  pycdc ./chall_extracted/main.pyc
+  pycdas ./chall_extracted/main.pyc    # disassemble bytecode
+EOF
+    ;;
+  tshark|pcap|dpkt|tcpflow|ngrep)
+    cat <<'EOF'
+[tshark / pcap / tcpflow / ngrep / dpkt]
+  tshark -r cap.pcap -q -z io,phs                          # protocol hierarchy
+  tshark -r cap.pcap --export-objects http,./out           # export HTTP (or smb) files
+  tshark -r cap.pcap -o tls.keylog_file:key.log -Y http    # decrypt TLS via keylog
+  tshark -r usb.pcap -T fields -e usbhid.data -e usb.capdata | awk 'NF'
+  tcpflow -r cap.pcap -o ./flows && ngrep -I cap.pcap -qi 'flag'
+  python3 -c "import dpkt; print(sum(1 for _ in dpkt.pcap.Reader(open('cap.pcap','rb'))))"
+EOF
+    ;;
+  scapy)
+    cat <<'EOF'
+[scapy] Python packet inspection/crafting (use dpkt for >100k packets)
+  python3 -c "from scapy.all import rdpcap; pkts=rdpcap('cap.pcap'); print(len(pkts), pkts.summary())"
+EOF
+    ;;
+  one_gadget)
+    cat <<'EOF'
+[one_gadget] Find execve("/bin/sh") gadgets in libc
+  one_gadget ./libc.so.6
+  one_gadget -l 2 ./libc.so.6          # deeper search
+EOF
+    ;;
+  seccomp-tools)
+    cat <<'EOF'
+[seccomp-tools] Dump seccomp BPF rules
+  seccomp-tools dump ./chall
+EOF
+    ;;
+  zsteg|stego)
+    cat <<'EOF'
+[stego: zsteg / steghide / pngcheck / zbarimg]
+  zsteg -a image.png                   # LSB/MSB & hidden data in PNG/BMP
+  pngcheck -v image.png                # verify PNG chunks & CRC
+  steghide info cover.jpg && steghide extract -sf cover.jpg -p ""
+  zbarimg -q qr.png                    # decode QR/barcode
+EOF
+    ;;
+  bkcrack)
+    cat <<'EOF'
+[bkcrack] ZipCrypto known-plaintext attack
+  bkcrack -C enc.zip -c target.txt -P plain.zip -p plain.txt
+  bkcrack -C enc.zip -c target.txt -k <k0> <k1> <k2> -d out.txt
+EOF
+    ;;
+  vol3|dfir|tsk|ewf|foremost)
+    cat <<'EOF'
+[dfir: tsk / ewf / foremost / vol3 / registry / evtx / zip]
+  ewfinfo disk.E01 && mmls disk.E01                      # keep E01/E02 in same dir
+  fls -o <sector> -r disk.E01 && icat -o <sector> disk.E01 <inode> > out  # -o is SECTOR offset!
+  foremost -i dump.bin -o out/                           # file carving
+  vol3 -f mem.raw windows.pslist                         # or windows.cmdline
+  python3 -c "from Registry import Registry; print(Registry.Registry('NTUSER.DAT').root().name())"
+  python3 -c "import Evtx.Evtx as e; print(sum(1 for _ in e.Evtx('Security.evtx').records()))"
+  python3 -c "from pypdf import PdfReader; print(len(PdfReader('a.pdf').pages))"
+  fcrackzip -u -D -p /usr/share/wordlists/rockyou.txt enc.zip
+EOF
+    ;;
+  ai|onnx|fickling)
+    cat <<'EOF'
+[ai: fickling / onnx / safetensors / torch / xgboost / lightgbm]
+  fickling --check-safety model.pkl                      # static audit; NEVER bare torch.load!
+  python3 -c "import torch; sd=torch.load('m.pth',map_location='cpu',weights_only=True); print(list(sd)[:8])"
+  python3 -c "import onnx; m=onnx.load('m.onnx'); print([(n.op_type,n.name) for n in m.graph.node[:15]])"
+  python3 -c "from safetensors import safe_open; f=safe_open('m.safetensors','pt'); print(f.metadata())"
+  python3 -c "import xgboost,lightgbm,sklearn,pandas,plyfile,soundfile; print('ok')"
+EOF
+    ;;
+  js-intel)
+    cat <<'EOF'
+[js-intel] Distill large/minified JS bundles
+  js-intel --url https://target/app.js
+  js-intel --file ./bundle.js
+EOF
+    ;;
+  ctf-kb)
+    cat <<'EOF'
+[ctf-kb] Offline CTF knowledge cards
+  ctf-kb search "E01 registry evtx"
+  ctf-kb search "onnx fickling federated"
+  ctf-kb cve "spring"
+EOF
+    ;;
+  ctf-tmux)
+    cat <<'EOF'
+[ctf-tmux] Persistent interactive session (QEMU / nc / gdb)
+  ctf-tmux start myjob "qemu-system-x86_64 ..."
+  ctf-tmux send myjob "ls" && ctf-tmux read myjob
+EOF
+    ;;
+  sage)
+    cat <<'EOF'
+[sage] SageMath 9.5 (apt, Crypto lattice/ECC/polynomial rings)
+  sage -c 'P.<x>=PolynomialRing(Zmod(n)); print(f.small_roots())'
+  sage solve.sage                     # run script (LLL/BKZ/GF/EllipticCurve)
+EOF
+    ;;
+  phpggc)
+    cat <<'EOF'
+[phpggc] PHP unserialize gadget chain generator (uses /usr/bin/php -d phar.readonly=0)
+  phpggc -l                           # list all chains
+  phpggc -f -u Guzzle/FW1 /var/www/html/s.php /tmp/payload.php   # fast-destruct + urlencode
+EOF
+    ;;
+  re)
+    cat <<'EOF'
+[RE quick recipes: ELF / PE / WASM / APK / Protobuf / .NET]
+  ctf-decompile ./bin main             # rz-ghidra pseudocode (ELF & Windows PE)
+  rz-batch ./bin 'aaa; ie; afl'        # rizin batch analysis
+  wasm-decompile mod.wasm -o mod.dcmp  # WASM pseudocode (or wasm2wat)
+  apktool d app.apk -o out/ && jadx -d jadx_out app.apk
+  protoc --decode_raw < msg.bin && monodis prog.exe | head -n 40
+  python3 -c "import pefile,lief; print('ok')" && pyinstxtractor ./bin && upx -d ./packed -o ./unpacked
+EOF
+    ;;
+  pwn)
+    cat <<'EOF'
+[Pwn quick recipes]
+  checksec --file=./chall && gdb-batch ./chall 'info functions'
+  one_gadget ./libc.so.6 && seccomp-tools dump ./chall
+  gdbserver --once - ./chall           # stdio remote debug (pwntools gdb.debug dep)
+  run-glibc239 ./chall
+EOF
+    ;;
+  *)
+    cat <<'EOF'
+Usage: ctf-help <tool|category>
+Tools: rizin, rz-batch, ctf-decompile, jadx, apktool, wasm, protoc, monodis,
+       pyinstxtractor, pycdc, tshark, scapy, dpkt, tcpflow, ngrep,
+       one_gadget, seccomp-tools, zsteg, bkcrack, vol3, tsk, ewf, foremost,
+       onnx, fickling, js-intel, ctf-kb, ctf-tmux, gdbserver, jdumpspider,
+       java8, sage, phpggc
+Categories: pcap, re, pwn, stego, dfir, ai
+EOF
+    [ -z "$TOPIC" ] && exit 0 || exit 1
+    ;;
+esac

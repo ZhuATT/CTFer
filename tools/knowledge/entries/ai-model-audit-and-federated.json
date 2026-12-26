@@ -1,0 +1,56 @@
+{
+  "id": "ai-model-audit-and-federated",
+  "title": "AI 模型静态审计、计算图提取与联邦/多模态安全（fickling/ONNX/safetensors/PLY）",
+  "vuln_pattern": "题目给出 .pkl/.pth/.onnx/.safetensors/.ply 模型权重或联邦学习梯度更新，涉及反序列化后门审计、Constant 权重节点藏密、联邦梯度异常定位或 3D 点云形变恢复",
+  "fingerprint": [
+    "onnx",
+    "fickling",
+    "pickle",
+    "pth",
+    "safetensors",
+    "lightgbm",
+    "federated",
+    "gradient",
+    "cosine",
+    "ply",
+    "pointcloud"
+  ],
+  "exploit_steps": [
+    "遇未知来源的 .pkl/.pth 权重文件，严禁直接 pickle.load 或裸 torch.load；先运行 fickling --check-safety model.pkl（或 Python fickling 静态分析）识别恶意 __reduce__/GLOBAL 调用。",
+    "安全加载 PyTorch 权重时显式使用 torch.load(path, map_location='cpu', weights_only=True)；对 .safetensors 用 safe_open 读取 metadata 头部与张量分布异常。",
+    "遇 .onnx 模型用 onnx.load 解析计算图，遍历 graph.node 检查异常分支/Constant 节点、initializer 权重统计特征及 metadata_props 隐藏信息，再用 onnxruntime 交叉验证输出。",
+    "遇联邦学习（FL）多客户端梯度更新题目，计算客户端梯度之间的余弦相似度与 L2/L-inf 范数异常，定位投毒/隐蔽节点并利用贪心阈值绕过检测器。",
+    "遇 3D 点云 .ply 与神经网络权重结合的题目，用 plyfile 读取顶点坐标/属性，结合模型前向/逆向形变矩阵还原目标几何或字符图案。"
+  ],
+  "key_payloads": [
+    "fickling --check-safety model.pkl",
+    "python3 -c \"import onnx; m=onnx.load('model.onnx'); print([(n.op_type,n.name) for n in m.graph.node[:20]])\"",
+    "python3 -c \"from safetensors import safe_open; f=safe_open('m.safetensors',framework='pt'); print(f.metadata(), list(f.keys())[:10])\"",
+    "python3 -c \"from plyfile import PlyData; p=PlyData.read('cloud.ply'); print(p.elements[0].count)\""
+  ],
+  "category": "ai",
+  "cve": [],
+  "tags": [
+    "ai",
+    "onnx",
+    "fickling",
+    "safetensors",
+    "federated",
+    "ply",
+    "2026"
+  ],
+  "source": "CISCN 2026 / Polaris 2026 AI 模型安全与多模态题目总结",
+  "source_tier": "seed",
+  "preconditions": [
+    "题目包含 .pkl/.pth/.onnx/.safetensors 模型权重、梯度文件或 3D 点云 .ply"
+  ],
+  "verify_oracle": "静态检出后门载荷、提取出隐藏张量/元数据或成功复原正确模型输出与点云图案",
+  "pitfalls": [
+    "直接对未知 .pth/.pkl 调用 torch.load/pickle.load 触发任意代码执行",
+    "忽略 ONNX metadata_props 和 Constant 节点中直接嵌入的字节/字符串"
+  ],
+  "anti_fingerprint": [
+    "pure_php_unserialize",
+    "pure_network_pcap"
+  ]
+}

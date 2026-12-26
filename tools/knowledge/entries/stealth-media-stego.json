@@ -1,0 +1,50 @@
+{
+  "id": "stealth-media-stego",
+  "title": "多轨音视频/MKV 隐写与帧差显影（ffprobe 枚举 + int16 帧差防下溢）",
+  "vuln_pattern": "隐写信息藏于 MKV 副视频轨、附件流、SubRip(.srt) 字幕或相邻帧微小噪声差中，需先 ffprobe 枚举全流并禁用补帧（-vsync 0），帧差运算必须转为 int16/float 防止 uint8 下溢截断",
+  "fingerprint": [
+    "mkv",
+    "ffprobe",
+    "ffmpeg",
+    "subrip",
+    "srt",
+    "snow",
+    "noise",
+    "vsync"
+  ],
+  "exploit_steps": [
+    "先执行 ffprobe -v error -show_streams -show_format target.mkv 枚举所有视频轨、音频轨、字幕流（SubRip/SRT）及附件。",
+    "提取附件使用 ffmpeg -dump_attachment:t '' -i target.mkv；提取副视频轨必须加 -vsync 0 禁止自动补帧/丢帧。",
+    "对提取出的帧序列做相邻帧差显影前，必须先将数组从 uint8 转为 int16 或 float32（严禁 uint8 直接相减导致下溢）。",
+    "按 (2k, 2k+1) 配对计算 lag-1 相邻帧绝对差并求平均，再叠加高斯平滑放大微弱文字/二维码轮廓。"
+  ],
+  "key_payloads": [
+    "ffprobe -v error -show_streams -show_format target.mkv",
+    "ffmpeg -i target.mkv -map 0:v:1 -vsync 0 frames/%04d.png",
+    "diff = np.abs(frames[1::2].astype(np.int16) - frames[0::2].astype(np.int16)).mean(axis=0)"
+  ],
+  "category": "misc",
+  "cve": [],
+  "tags": [
+    "stego",
+    "mkv",
+    "ffmpeg",
+    "ffprobe",
+    "frame-diff",
+    "2026"
+  ],
+  "source": "强网杯 2026 宇宙微波背景辐射",
+  "source_tier": "seed",
+  "preconditions": [
+    "题目附件为 MKV/MP4/多轨视频或含 SRT 字幕的媒体文件"
+  ],
+  "verify_oracle": "提取出隐藏附件/字幕文本，或帧差均值图清晰显现 Flag/二维码",
+  "pitfalls": [
+    "只看主视频轨 0:v:0 漏掉副视频轨或 attachment",
+    "未加 -vsync 0 或直接对 uint8 做帧差引发下溢全黑"
+  ],
+  "anti_fingerprint": [
+    "pure_web_sqli",
+    "elf_heap_pwn"
+  ]
+}

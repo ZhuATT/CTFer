@@ -1,0 +1,49 @@
+{
+  "id": "parser-differential",
+  "title": "跨组件解析差异（ReverseProxy Hop-by-Hop / URL 反斜杠 / WASM 重复段）",
+  "vuln_pattern": "前端校验器与后端执行器对 HTTP 头、URL 路径或 WASM 二进制段采用不同解析器，利用 Connection 剥离头、allowed\\@target 反斜杠或 WASM validate-first/execute-last 绕过鉴权与 SSRF 白名单",
+  "fingerprint": [
+    "reverseproxy",
+    "hop-by-hop",
+    "connection",
+    "wasm",
+    "custom section",
+    "userinfo",
+    "allowlist",
+    "ssrf"
+  ],
+  "exploit_steps": [
+    "针对 Go httputil.ReverseProxy 或多级代理架构，在请求头加入 Connection: X-User 剥离网关注入的鉴权头或透传伪造身份。",
+    "针对 URL 白名单校验差异，测试 http://allowed.com\\@target/、userinfo @ 混用、分号参数 ; 以及 Trailer 头。",
+    "针对云上 SSRF 场景，探测内网元数据地址（如阿里云 ECI 100.100.100.200）。",
+    "针对 WASM 沙箱/签名校验题，构造含重复自定义段（custom section）的模块利用 validate-first / execute-last 差异。"
+  ],
+  "key_payloads": [
+    "Connection: close, X-Internal-Auth",
+    "http://allowed.example.com\\@100.100.100.200/latest/meta-data/",
+    "http://127.0.0.1:8080/;admin"
+  ],
+  "category": "web",
+  "cve": [],
+  "tags": [
+    "parser-differential",
+    "hop-by-hop",
+    "ssrf",
+    "wasm",
+    "2026"
+  ],
+  "source": "TISC 2026 SingaVM / 强网杯 SecretVault & vaultlink",
+  "source_tier": "seed",
+  "preconditions": [
+    "存在前后端双层解析（网关+后端、URL校验+请求库、WASM校验+执行器）"
+  ],
+  "verify_oracle": "前端白名单/鉴权放行，后端实际解析为内网目标或特权身份",
+  "pitfalls": [
+    "只测试单一编码未对比校验层与请求层库差异",
+    "忽略 Connection 头中必须显式列出被剥离的自定义头名"
+  ],
+  "anti_fingerprint": [
+    "direct_sql_only",
+    "single_process_no_proxy"
+  ]
+}
